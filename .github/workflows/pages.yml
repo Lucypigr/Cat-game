@@ -32,6 +32,9 @@ jobs:
       - name: Configure Pages
         id: pages
         if: github.event_name != 'pull_request'
+        # Fails until Pages is enabled (Settings → Pages → Source: GitHub Actions);
+        # tests still run and the base path falls back to /<repo>/.
+        continue-on-error: true
         uses: actions/configure-pages@v5
       - name: Base path for the repository sub-path (e.g. /Cat-game/)
         run: echo "BASE_PATH=${PAGES_BASE:-/${{ github.event.repository.name }}}/" >> "$GITHUB_ENV"
