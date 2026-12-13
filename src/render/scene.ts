@@ -1,9 +1,9 @@
-import { TUNING } from '../config';
+import { TUNING, type MouseColor } from '../config';
 import { Rng } from '../rng';
 import type { Cover } from '../mouse/types';
 import type { World } from '../world';
 import { drawMouse } from './drawMouse';
-import { PALETTES, type Palette } from './palette';
+import { PALETTES, makePalette, type Palette } from './palette';
 
 /** Canvas renderer: sizing (DPR-capped), background cache, covers and mice. */
 export class Renderer {
@@ -23,17 +23,21 @@ export class Renderer {
     this.ctx = ctx;
   }
 
-  setTheme(theme: 'light' | 'dark') {
-    this.pal = PALETTES[theme];
+  setLook(theme: 'light' | 'dark', contrast: 'normal' | 'high' = 'normal', color: MouseColor = 'auto') {
+    this.pal = makePalette(theme, contrast, color);
     this.bg = null;
   }
 
-  /** Match the canvas backing store to its CSS size, capping the pixel ratio. */
+  /**
+   * Match the canvas backing store to its CSS size. The pixel ratio is capped (maxDpr) and the
+   * total pixel count is kept within a budget so big HiDPI desktops don't overload the GPU.
+   */
   resize(cssW: number, cssH: number) {
-    const cap = this.quality >= 1 ? TUNING.maxDpr : 1;
-    const dpr = Math.min(window.devicePixelRatio || 1, cap);
     const w = Math.max(1, Math.round(cssW));
     const h = Math.max(1, Math.round(cssH));
+    const cap = this.quality >= 1 ? TUNING.maxDpr : 1;
+    const budget = Math.sqrt(TUNING.maxCanvasPixels / (w * h));
+    const dpr = Math.max(0.5, Math.min(window.devicePixelRatio || 1, cap, budget));
     if (w === this.width && h === this.height && dpr === this.dpr) return false;
     this.width = w;
     this.height = h;

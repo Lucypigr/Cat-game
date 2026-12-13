@@ -29,13 +29,23 @@ export async function open(page: Page, query = 'test&seed=5', settings?: Record<
   if (settings) {
     await page.addInitScript((s) => {
       if (!sessionStorage.getItem('seeded')) {
-        localStorage.setItem('catHunt.settings.v1', JSON.stringify(s));
+        localStorage.setItem('catHunt.settings.v2', JSON.stringify(s));
         sessionStorage.setItem('seeded', '1');
       }
     }, settings);
   }
   await page.goto(`./?${query}`);
   await expect(page.locator('#start')).toBeVisible();
+}
+
+/** Click a segmented-control chip by its input name/value. */
+export async function pick(page: Page, name: string, value: string | number) {
+  await page.locator(`input[name="${name}"][value="${value}"] + span`).click();
+}
+
+/** Turn off the Fullscreen API so the window can be resized/rotated in tests (full-window fallback). */
+export async function noFullscreen(page: Page) {
+  await page.addInitScript(() => (Element.prototype.requestFullscreen = () => Promise.reject(new Error('off'))));
 }
 
 export function snap(page: Page): Promise<Snap> {

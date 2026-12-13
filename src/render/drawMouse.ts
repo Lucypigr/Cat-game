@@ -105,7 +105,7 @@ function sideAt(p: Pose, s: number, side: 1 | -1, out = 1): [number, number] {
 
 export function drawMouse(ctx: CanvasRenderingContext2D, m: Mouse, L: number, pal: Palette, time: number, detail: boolean) {
   if (!m.visible || m.alpha <= 0.01) return;
-  const sn = Math.min(1.2, m.speedNorm);
+  const sn = Math.min(1.3, m.speedNorm);
   const gait = m.gait * Math.PI * 2;
   const running = sn > 0.45;
 
@@ -128,23 +128,27 @@ export function drawMouse(ctx: CanvasRenderingContext2D, m: Mouse, L: number, pa
     headYaw: m.headYaw,
   };
 
+  // Running bounds: the body lifts a little each stride (seen from above: shadow drifts, body grows).
+  const bob = running ? Math.max(0, Math.sin(gait * 2)) * Math.min(1, sn) : 0;
+
   ctx.save();
   ctx.globalAlpha = m.alpha;
 
   // ── shadow (world-space offset, soft ellipse) ──
-  const shx = L * 0.045;
-  const shy = L * 0.07;
-  drawSoftEllipse(ctx, m.x + shx, m.y + shy, L * 0.62, L * 0.27, m.heading, pal.shadow, 0.26);
-  drawSoftEllipse(ctx, m.x + shx * 0.3, m.y + shy * 0.3, L * 0.48, L * 0.17, m.heading, pal.shadow, 0.22);
+  const shx = L * 0.045 * (1 + bob * 0.7);
+  const shy = L * 0.07 * (1 + bob * 0.7);
+  drawSoftEllipse(ctx, m.x + shx, m.y + shy, L * 0.62, L * 0.27, m.heading, pal.shadow, 0.28 * (1 - bob * 0.3));
+  drawSoftEllipse(ctx, m.x + shx * 0.3, m.y + shy * 0.3, L * 0.48, L * 0.17, m.heading, pal.shadow, 0.24 * (1 - bob * 0.5));
 
   // ── tail (world space) ──
   drawTail(ctx, m, L, pal, time, shx, shy);
 
   ctx.translate(m.x, m.y);
   ctx.rotate(m.heading);
+  if (bob > 0) ctx.scale(1 + bob * 0.035, 1 + bob * 0.035);
 
   // ── feet (peek out from under the body) ──
-  if (side < 0.3) drawFeet(ctx, pose, pal, gait, sn, running, m.speed > 0.5);
+  if (side < 0.3) drawFeet(ctx, pose, pal, gait, sn, running, Math.abs(m.speed) > 0.5);
 
   // ── body ──
   bodyPath(ctx, pose);
@@ -161,6 +165,14 @@ export function drawMouse(ctx: CanvasRenderingContext2D, m: Mouse, L: number, pa
   }
   ctx.fillStyle = g;
   ctx.fill();
+  // Silhouette edge: faint always, strong when fur and floor are close in brightness.
+  ctx.save();
+  ctx.globalAlpha *= pal.rimAlpha;
+  ctx.strokeStyle = pal.rim;
+  ctx.lineWidth = Math.max(1, L * 0.022);
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  ctx.restore();
 
   // Soft highlight from the room light (fixed in screen space).
   if (detail) {
@@ -209,8 +221,8 @@ function drawSoftEllipse(
 function tailPoints(m: Mouse, L: number, time: number): [number, number][] {
   const t = m.tail;
   const n = t.length;
-  const moving = m.speed > 0.5;
-  const amp = moving ? L * 0.018 * (1 + m.speedNorm) : L * 0.035;
+  const moving = Math.abs(m.speed) > 0.5;
+  const amp = moving ? L * 0.028 * (1 + Math.min(1.2, m.speedNorm)) : L * 0.05;
   const w = moving ? 9 : 2.2;
   const out: [number, number][] = [];
   for (let i = 0; i < n; i++) {
@@ -262,6 +274,14 @@ function drawTail(ctx: CanvasRenderingContext2D, m: Mouse, L: number, pal: Palet
   strip(0, 0);
   ctx.fillStyle = pal.skinDark;
   ctx.fill();
+  if (pal.rimAlpha > 0.5) {
+    ctx.save();
+    ctx.globalAlpha *= pal.rimAlpha * 0.6;
+    ctx.strokeStyle = pal.rim;
+    ctx.lineWidth = Math.max(1, L * 0.012);
+    ctx.stroke();
+    ctx.restore();
+  }
 }
 
 function drawFeet(ctx: CanvasRenderingContext2D, p: Pose, pal: Palette, gait: number, sn: number, running: boolean, moving: boolean) {
@@ -321,6 +341,12 @@ function drawEars(ctx: CanvasRenderingContext2D, p: Pose, pal: Palette, twitch: 
     ctx.ellipse(0, 0, L * 0.056, L * 0.088 * squeeze, 0, 0, Math.PI * 2);
     ctx.fillStyle = pal.furFlank;
     ctx.fill();
+    ctx.save();
+    ctx.globalAlpha *= pal.rimAlpha;
+    ctx.strokeStyle = pal.rim;
+    ctx.lineWidth = Math.max(0.8, L * 0.016);
+    ctx.stroke();
+    ctx.restore();
     ctx.beginPath();
     ctx.ellipse(L * 0.014, sd * L * 0.008, L * 0.03, L * 0.064 * squeeze, 0, 0, Math.PI * 2);
     ctx.fillStyle = pal.earInner;

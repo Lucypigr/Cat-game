@@ -2,6 +2,7 @@ import './styles.css';
 import { AudioEngine } from './audio';
 import { Game } from './game';
 import { liveListenerCount } from './listeners';
+import { loadTrials } from './trials';
 import { OwnerUI } from './ui';
 
 const params = new URLSearchParams(location.search);
@@ -16,6 +17,7 @@ const audio = new AudioEngine(import.meta.env.BASE_URL);
 const game = new Game(canvas, document.getElementById('safe-probe')!, audio, {
   seed: num('seed'),
   durationSec: num('duration'),
+  recordEvents: testMode,
 });
 const ui = new OwnerUI(game);
 
@@ -35,6 +37,9 @@ if (testMode) {
     ui,
     get listeners() {
       return liveListenerCount();
+    },
+    get trials() {
+      return loadTrials();
     },
   };
 }

@@ -163,8 +163,10 @@ describe('cover', () => {
         run(w, 0.05);
         t += 0.05;
       }
-      while (m.hidden) run(w, 0.05);
-      // within a few seconds of emerging it must be fully out (drawn on top again)
+      // (it may peek out and back in a few times; that is still HIDE)
+      let guard = 0;
+      while (m.state === 'HIDE' && guard++ < 400) run(w, 0.05);
+      // within a few seconds of leaving HIDE it must be fully out (drawn on top again)
       let out = 0;
       while (m.underCover && out < 5) {
         run(w, 0.05);

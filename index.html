@@ -17,83 +17,154 @@
     <div id="safe-probe" aria-hidden="true"></div>
 
     <main id="menu" class="overlay" aria-labelledby="title">
-      <div class="card">
-        <header>
-          <h1 id="title">喵獵場 <span lang="en">Cat Hunt</span></h1>
-          <p class="sub">給貓咪玩的老鼠捕獵遊戲 · 飼主設定</p>
+      <div class="card menu-card">
+        <header class="menu-head">
+          <div>
+            <h1 id="title">喵獵場 <span lang="en">Cat Hunt</span></h1>
+            <p class="sub">給貓咪玩的老鼠捕獵遊戲 · 飼主設定</p>
+          </div>
+          <div class="seg tabs" role="radiogroup" aria-label="模式">
+            <label><input type="radio" name="menuTab" value="play" checked /><span>一般遊玩</span></label>
+            <label><input type="radio" name="menuTab" value="test" /><span>貓咪反應測試</span></label>
+          </div>
         </header>
 
-        <form id="settings" onsubmit="return false">
-          <fieldset>
-            <legend>遊玩時間</legend>
-            <div class="seg" data-key="durationMin">
-              <label><input type="radio" name="durationMin" value="1" /><span>1 分</span></label>
-              <label><input type="radio" name="durationMin" value="3" /><span>3 分</span></label>
-              <label><input type="radio" name="durationMin" value="5" /><span>5 分</span></label>
-              <label><input type="radio" name="durationMin" value="10" /><span>10 分</span></label>
-              <label><input type="radio" name="durationMin" value="15" /><span>15 分</span></label>
-            </div>
-          </fieldset>
-          <fieldset>
-            <legend>獵物速度</legend>
-            <div class="seg" data-key="speed">
-              <label><input type="radio" name="speed" value="slow" /><span>緩慢</span></label>
-              <label><input type="radio" name="speed" value="natural" /><span>自然</span></label>
-              <label><input type="radio" name="speed" value="fast" /><span>快速</span></label>
-            </div>
-          </fieldset>
-          <fieldset>
-            <legend>獵物大小</legend>
-            <div class="seg" data-key="size">
-              <label><input type="radio" name="size" value="small" /><span>小</span></label>
-              <label><input type="radio" name="size" value="medium" /><span>中</span></label>
-              <label><input type="radio" name="size" value="large" /><span>大</span></label>
-            </div>
-          </fieldset>
-          <fieldset>
-            <legend>獵物數量</legend>
-            <div class="seg" data-key="count">
-              <label><input type="radio" name="count" value="1" /><span>1 隻</span></label>
-              <label><input type="radio" name="count" value="2" /><span>2 隻</span></label>
-              <label><input type="radio" name="count" value="3" /><span>3 隻</span></label>
-            </div>
-          </fieldset>
-          <fieldset>
-            <legend>背景</legend>
-            <div class="seg" data-key="theme">
-              <label><input type="radio" name="theme" value="light" /><span>淺色</span></label>
-              <label><input type="radio" name="theme" value="dark" /><span>深色</span></label>
-            </div>
-          </fieldset>
-          <fieldset>
-            <legend>聲音</legend>
-            <div class="row">
-              <label class="switch"><input type="checkbox" id="sound" /><span>開啟聲音</span></label>
-              <button type="button" id="preview" class="ghost">試聽音效</button>
-            </div>
-            <label class="vol">
-              <span>音量</span>
-              <input type="range" id="volume" min="0" max="100" step="5" />
-              <output id="volume-out">30%</output>
-            </label>
-            <p class="hint" id="audio-note" hidden></p>
-          </fieldset>
-        </form>
+        <div class="menu-grid">
+          <figure class="preview-box">
+            <canvas id="preview" aria-label="獵物即時預覽"></canvas>
+            <figcaption id="preview-caption"></figcaption>
+          </figure>
+          <form id="settings" class="menu-settings">
+            <fieldset class="only-play">
+              <legend>遊玩時間</legend>
+              <div class="seg">
+                <label><input type="radio" name="durationMin" value="1" /><span>1 分</span></label>
+                <label><input type="radio" name="durationMin" value="3" /><span>3 分</span></label>
+                <label><input type="radio" name="durationMin" value="5" /><span>5 分</span></label>
+                <label><input type="radio" name="durationMin" value="10" /><span>10 分</span></label>
+                <label><input type="radio" name="durationMin" value="15" /><span>15 分</span></label>
+              </div>
+            </fieldset>
+            <fieldset class="only-test">
+              <legend>每次測試長度</legend>
+              <div class="seg">
+                <label><input type="radio" name="trialSec" value="30" /><span>30 秒</span></label>
+                <label><input type="radio" name="trialSec" value="60" /><span>1 分</span></label>
+                <label><input type="radio" name="trialSec" value="120" /><span>2 分</span></label>
+                <label><input type="radio" name="trialSec" value="180" /><span>3 分</span></label>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>獵物大小 <small>（身體長度占螢幕短邊，不含尾巴）</small></legend>
+              <div class="seg" id="size-presets">
+                <label><input type="radio" name="sizePreset" value="6" /><span>極小<small>6%</small></span></label>
+                <label><input type="radio" name="sizePreset" value="10" /><span>小型<small>10%</small></span></label>
+                <label><input type="radio" name="sizePreset" value="15" /><span>中型<small>15%</small></span></label>
+                <label><input type="radio" name="sizePreset" value="20" /><span>大型<small>20%</small></span></label>
+                <label><input type="radio" name="sizePreset" value="28" /><span>特大<small>28%</small></span></label>
+              </div>
+              <label class="slider">
+                <span>自訂</span>
+                <input type="range" id="sizePct" min="5" max="35" step="1" aria-label="自訂獵物大小（%）" />
+                <output id="sizePct-out">20%</output>
+              </label>
+            </fieldset>
+            <fieldset>
+              <legend>行為模式</legend>
+              <div class="seg wrap">
+                <label><input type="radio" name="mode" value="attention" /><span>注意力</span></label>
+                <label><input type="radio" name="mode" value="natural" /><span>自然</span></label>
+                <label><input type="radio" name="mode" value="fast" /><span>快速</span></label>
+                <label><input type="radio" name="mode" value="hiding" /><span>躲藏</span></label>
+                <label><input type="radio" name="mode" value="sound" /><span>聲音探索</span></label>
+              </div>
+              <p class="hint" id="mode-hint"></p>
+            </fieldset>
+            <fieldset>
+              <legend>移動速度</legend>
+              <div class="seg">
+                <label><input type="radio" name="speed" value="slow" /><span>緩慢</span></label>
+                <label><input type="radio" name="speed" value="natural" /><span>自然</span></label>
+                <label><input type="radio" name="speed" value="fast" /><span>快速</span></label>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>獵物數量</legend>
+              <div class="seg">
+                <label><input type="radio" name="count" value="1" /><span>1 隻</span></label>
+                <label><input type="radio" name="count" value="2" /><span>2 隻</span></label>
+                <label><input type="radio" name="count" value="3" /><span>3 隻</span></label>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>背景</legend>
+              <div class="two">
+                <div class="seg">
+                  <label><input type="radio" name="theme" value="light" /><span>淺色地面</span></label>
+                  <label><input type="radio" name="theme" value="dark" /><span>深色地面</span></label>
+                </div>
+                <div class="seg">
+                  <label><input type="radio" name="contrast" value="normal" /><span>標準對比</span></label>
+                  <label><input type="radio" name="contrast" value="high" /><span>高對比</span></label>
+                </div>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>老鼠顏色</legend>
+              <div class="seg wrap">
+                <label><input type="radio" name="mouseColor" value="auto" /><span>自動對比</span></label>
+                <label><input type="radio" name="mouseColor" value="gray" /><span>灰色</span></label>
+                <label><input type="radio" name="mouseColor" value="brown" /><span>棕色</span></label>
+                <label><input type="radio" name="mouseColor" value="white" /><span>白色</span></label>
+                <label><input type="radio" name="mouseColor" value="dark" /><span>深色</span></label>
+              </div>
+              <p class="hint" id="contrast-note" hidden></p>
+            </fieldset>
+            <fieldset>
+              <legend>聲音</legend>
+              <div class="row">
+                <label class="switch"><input type="checkbox" id="sound" /><span>開啟聲音</span></label>
+                <button type="button" id="preview-sound" class="ghost">試聽音效</button>
+              </div>
+              <label class="slider vol">
+                <span>音量</span>
+                <input type="range" id="volume" min="0" max="100" step="5" aria-label="音量" />
+                <output id="volume-out">30%</output>
+              </label>
+              <p class="hint" id="audio-note" hidden></p>
+            </fieldset>
+          </form>
 
-        <button type="button" id="start" class="primary">開始遊戲</button>
+          <aside class="menu-side">
+            <button type="button" id="start" class="primary">開始遊戲</button>
 
-        <details class="tips">
-          <summary>開始前請先閱讀（安全提示）</summary>
-          <ul>
-            <li>請把裝置<strong>平放並固定</strong>在地面或穩固的平面上（可用防滑墊），避免被撥落。</li>
-            <li>請<strong>全程陪同監督</strong>。貓咪可以隨時自行離開，請勿強迫參與。</li>
-            <li>建議使用螢幕保護貼並定期修剪指甲，避免刮傷螢幕。</li>
-            <li>聲音預設為低音量。手機喇叭的實際音量無法精確控制，請觀察貓咪反應調整或關閉。</li>
-            <li>停止遊戲：<strong>長按右上角「停止」約 1 秒</strong>（防止貓爪誤觸）；電腦可按 Esc。</li>
-            <li>iPhone 不支援網頁全螢幕時，可用 Safari「分享 → 加入主畫面」以全視窗開啟。</li>
-          </ul>
-        </details>
-        <p class="foot">v0.1.0 · 原型版本，參數仍待實際試玩調整</p>
+            <section class="only-test trials" aria-labelledby="trials-title">
+              <h3 id="trials-title">測試紀錄 <small>（只存在這台裝置）</small></h3>
+              <p class="hint">
+                拍擊次數只代表畫面被碰觸的次數，不等於貓咪喜歡；沒有拍擊也不代表貓咪沒有注意。請以您實際看到的反應評價。
+              </p>
+              <div id="trial-list" class="trial-list"></div>
+              <div class="row">
+                <button type="button" id="export-trials" class="ghost">匯出 JSON</button>
+                <button type="button" id="clear-trials" class="ghost">清除紀錄</button>
+              </div>
+            </section>
+
+            <details class="tips">
+              <summary>開始前請先閱讀（安全提示）</summary>
+              <ul>
+                <li>請把裝置<strong>平放並固定</strong>在地面或穩固的平面上（可用防滑墊），避免被撥落。</li>
+                <li>請<strong>全程陪同監督</strong>。貓咪可以隨時自行離開，請勿強迫參與。</li>
+                <li>建議使用螢幕保護貼並定期修剪指甲，避免刮傷螢幕。</li>
+                <li>聲音預設為低音量。手機喇叭的實際音量無法精確控制，請觀察貓咪反應調整或關閉。</li>
+                <li>停止遊戲：<strong>長按右上角「停止」約 1 秒</strong>（防止貓爪誤觸）；電腦可按 Esc。</li>
+                <li>iPhone 不支援網頁全螢幕時，可用 Safari「分享 → 加入主畫面」以全視窗開啟。</li>
+                <li>獵物大小、速度與模式都是待試玩調整的初始值，不是研究證實的最佳設定。</li>
+              </ul>
+            </details>
+            <p class="foot">v0.1.1 · 原型版本，參數仍待實際試玩調整</p>
+          </aside>
+        </div>
       </div>
     </main>
 
@@ -116,11 +187,38 @@
     <div id="end" class="overlay" hidden role="dialog" aria-labelledby="end-title">
       <div class="card small">
         <h2 id="end-title">遊戲結束</h2>
-        <p>請拿出<strong>實體玩具</strong>（例如逗貓棒或小布偶），讓貓咪真正「抓到」一次，完成捕獵。</p>
-        <p>接著可以給一點零食或正餐作為獎勵，然後讓貓咪好好休息。</p>
-        <p class="stats" id="end-stats"></p>
-        <div class="actions">
-          <button type="button" id="again" class="primary">回到設定</button>
+        <div id="end-play">
+          <p>請拿出<strong>實體玩具</strong>（例如逗貓棒或小布偶），讓貓咪真正「抓到」一次，完成捕獵。</p>
+          <p>接著可以給一點零食或正餐作為獎勵，然後讓貓咪好好休息。</p>
+          <p class="stats" id="end-stats"></p>
+          <div class="actions">
+            <button type="button" id="again" class="primary">回到設定</button>
+          </div>
+        </div>
+        <div id="end-test" hidden>
+          <dl class="stat-grid">
+            <div><dt>遊玩時間</dt><dd id="t-elapsed">0:00</dd></div>
+            <div><dt>總拍擊次數</dt><dd id="t-taps">0</dd></div>
+            <div><dt>成功捕獲</dt><dd id="t-captures">0</dd></div>
+            <div><dt>首次拍擊</dt><dd id="t-first">—</dd></div>
+          </dl>
+          <p class="hint">裝置只能記錄畫面被碰觸的次數（也可能是飼主的手）。請依您實際看到的反應選擇，數字不能代替觀察。</p>
+          <fieldset class="rating">
+            <legend>您觀察到貓咪的反應</legend>
+            <div class="seg vertical" id="rating-options">
+              <label><input type="radio" name="rating" value="no-notice" /><span>沒有注意</span></label>
+              <label><input type="radio" name="rating" value="watched" /><span>有注意，但沒有拍擊</span></label>
+              <label><input type="radio" name="rating" value="tracked" /><span>主動追蹤</span></label>
+              <label><input type="radio" name="rating" value="hunted" /><span>主動捕獵</span></label>
+              <label><input type="radio" name="rating" value="disliked" /><span>不喜歡或感到不適</span></label>
+            </div>
+          </fieldset>
+          <input type="text" id="trial-note" maxlength="200" placeholder="備註（選填，例如：只看不拍、躲到沙發後）" aria-label="備註" />
+          <p class="hint">測試後也請用實體玩具讓貓咪真正抓到一次，再給點零食。</p>
+          <div class="actions">
+            <button type="button" id="save-trial" class="primary" disabled>儲存並調整下一次</button>
+            <button type="button" id="skip-trial" class="ghost">不儲存</button>
+          </div>
         </div>
       </div>
     </div>

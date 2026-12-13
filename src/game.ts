@@ -6,6 +6,7 @@ import { WakeLock, enterFullscreen, exitFullscreen, safeAreaInsets } from './pla
 import { Renderer } from './render/scene';
 import { randomSeed } from './rng';
 import type { Settings } from './settings';
+import type { TrialStats } from './trials';
 import { World } from './world';
 
 export type Phase = 'menu' | 'playing' | 'paused' | 'ended';
@@ -16,6 +17,19 @@ export interface GameOptions {
   seed?: number;
   /** Override the session length in seconds (tests only). */
   durationSec?: number;
+  /** Keep a log of sound events with the emitting mouse's motion (tests only). */
+  recordEvents?: boolean;
+}
+
+export type SessionKind = 'play' | 'trial';
+
+export interface EventLogEntry {
+  type: string;
+  t: number;
+  state: string;
+  speed: number;
+  visible: boolean;
+  hidden: boolean;
 }
 
 /**
@@ -31,13 +45,19 @@ export class Game {
   readonly wakeLock = new WakeLock();
   onPhase: (phase: Phase) => void = () => {};
   frames = 0;
+  kind: SessionKind = 'play';
+  settings: Settings | null = null;
+  taps = 0;
+  firstTapSec: number | null = null;
+  readonly eventLog: EventLogEntry[] = [];
 
   private session: AbortController | null = null;
   private raf = 0;
   private lastT: number | null = null;
   private frameEma = 16.7;
   private slowFor = 0;
-  private area = { x: 0, y: 0, w: 1, h: 1 };
+  /** Safe play area inside the canvas (CSS px). */
+  area = { x: 0, y: 0, w: 1, h: 1 };
   private pointersDown = new Set<number>();
 
   constructor(
@@ -51,14 +71,24 @@ export class Game {
     this.renderer.draw(null, 0);
   }
 
-  setTheme(theme: Settings['theme']) {
-    this.renderer.setTheme(theme);
-    if (this.phase !== 'playing') if (this.phase === 'paused' && this.world) this.renderer.draw(this.world, this.world.time, this.area);
-    else this.renderer.draw(null, 0);
+  setLook(s: Pick<Settings, 'theme' | 'contrast' | 'mouseColor'>) {
+    this.renderer.setLook(s.theme, s.contrast, s.mouseColor);
+    if (this.phase === 'paused' && this.world) this.renderer.draw(this.world, this.world.time, this.area);
+    else if (this.phase !== 'playing') this.renderer.draw(null, 0);
+  }
+
+  /** Measured numbers for the current/last session (cat reaction test). */
+  stats(): TrialStats {
+    return {
+      elapsed: this.clock?.elapsed ?? 0,
+      taps: this.taps,
+      captures: this.world?.captures ?? 0,
+      firstTapSec: this.firstTapSec,
+    };
   }
 
   /** Must run inside the owner's tap handler (fullscreen + audio unlock need a gesture). */
-  start(settings: Settings) {
+  start(settings: Settings, kind: SessionKind = 'play') {
     if (this.phase === 'playing' || this.phase === 'paused') this.end();
     this.teardown();
     enterFullscreen();
@@ -67,17 +97,24 @@ export class Game {
     this.audio.setEnabled(settings.sound);
     this.audio.setVolume(settings.volume);
 
-    this.renderer.setTheme(settings.theme);
+    this.kind = kind;
+    this.settings = settings;
+    this.taps = 0;
+    this.firstTapSec = null;
+    this.eventLog.length = 0;
+    this.renderer.setLook(settings.theme, settings.contrast, settings.mouseColor);
     this.measure();
     this.world = new World({
       seed: this.opts.seed ?? randomSeed(),
       width: this.area.w,
       height: this.area.h,
-      size: settings.size,
+      sizePct: settings.sizePct,
       speed: settings.speed,
       count: settings.count,
+      mode: settings.mode,
     });
-    this.clock = new PlayClock(this.opts.durationSec ?? settings.durationMin * 60);
+    const length = kind === 'trial' ? settings.trialSec : settings.durationMin * 60;
+    this.clock = new PlayClock(this.opts.durationSec ?? length);
     this.attach();
     this.setPhase('playing');
     this.audio.start();
@@ -161,7 +198,14 @@ export class Game {
     this.frames++;
     clock.tick(dt);
     world.update(dt);
-    for (const e of world.drainEvents()) this.audio.handle(e, world.width);
+    for (const e of world.drainEvents()) {
+      if (this.opts.recordEvents) {
+        const m = world.mice[e.mouseId];
+        this.eventLog.push({ type: e.type, t: world.time, state: m.state, speed: Math.abs(m.speed), visible: m.visible, hidden: m.hidden });
+        if (this.eventLog.length > 2000) this.eventLog.shift();
+      }
+      this.audio.handle(e, world.width);
+    }
     if (clock.done) {
       this.end();
       return;
@@ -190,8 +234,11 @@ export class Game {
 
   /** Canvas fills the window; mice live inside the safe area. */
   measure() {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    // The canvas is position:fixed inset:0, so its box is the real visible window
+    // (follows Safari's dynamic toolbar, rotation and desktop window resizes).
+    const box = this.canvas.getBoundingClientRect();
+    const w = box.width || window.innerWidth;
+    const h = box.height || window.innerHeight;
     this.renderer.resize(w, h);
     const i = safeAreaInsets(this.safeProbe);
     this.area = { x: i.left, y: i.top, w: Math.max(50, w - i.left - i.right), h: Math.max(50, h - i.top - i.bottom) };
@@ -223,6 +270,8 @@ export class Game {
       } catch {
         /* synthetic events can't be captured */
       }
+      this.taps++;
+      if (this.firstTapSec === null) this.firstTapSec = this.clock?.elapsed ?? 0;
       this.world.touch(this.toLocal(e));
     }, s, { passive: false });
     // A paw that slides across the mouse also counts (capture only, no extra scare).
@@ -258,6 +307,8 @@ export class Game {
     listen(window, 'resize', onResize, s);
     listen(window, 'orientationchange', onResize, s);
     listen(window.visualViewport, 'resize', onResize, s);
+    listen(window.visualViewport, 'scroll', onResize, s);
+    listen(screen.orientation, 'change', onResize, s);
     listen(window, 'keydown', (ev) => {
       const k = (ev as KeyboardEvent).key;
       if (k === 'Escape' || k === ' ') {

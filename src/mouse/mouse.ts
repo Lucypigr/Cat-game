@@ -1,4 +1,4 @@
-import { TUNING } from '../config';
+import { TUNING, type ModeParams } from '../config';
 import type { Rng } from '../rng';
 import type { Cover, GameEvent, MouseState, Vec } from './types';
 
@@ -12,6 +12,10 @@ export interface MouseEnv {
   /** Body length in px. */
   readonly bodyLen: number;
   readonly speedMul: number;
+  /** Steering length scale: min(bodyLen, unit × steerCap). */
+  readonly steer: number;
+  /** Active behaviour mode. */
+  readonly mode: ModeParams;
   readonly covers: readonly Cover[];
   readonly time: number;
   coverOccupants(cover: Cover, except: Mouse): number;
@@ -65,6 +69,12 @@ export class Mouse {
   /** Drawn beneath the cover cloth. */
   underCover = false;
   private hideTravel = 0;
+  /** Sub-phase while in HIDE. */
+  hidePhase: 'travel' | 'inside' | 'peekOut' | 'peekHold' | 'peekBack' = 'travel';
+  private peeks = 0;
+  private leadDone = false;
+  /** Sound-led start: the move that follows a short announced pause. */
+  private pendingMove: MouseState | null = null;
 
   // EDGE_RUN
   private wall = 0; // 0 left, 1 top, 2 right, 3 bottom
@@ -99,7 +109,7 @@ export class Mouse {
     const r = env.rng;
     this.wf = [r.range(0.13, 0.31), r.range(0.37, 0.71), r.range(0.9, 1.5)];
     this.wp = [r.range(0, TAU), r.range(0, TAU), r.range(0, TAU)];
-    this.nextSqueakAt = env.time + r.range(...TUNING.sound.squeakGap) * 0.5;
+    this.nextSqueakAt = env.time + r.range(...TUNING.sound.squeakGap) * 0.5 * env.mode.squeakGapMul;
     for (let i = 0; i <= TAIL_SEGMENTS; i++) this.tail.push({ x: 0, y: 0 });
   }
 
@@ -113,9 +123,16 @@ export class Mouse {
   get catchable(): boolean {
     return this.state !== 'RESPAWN' && this.state !== 'CAUGHT' && !this.hidden;
   }
-  /** Speed as a fraction of the (natural) scurry speed, 0..~1.2. */
+  /** Speed as a fraction of the (natural) scurry speed, 0..~1.5 (direction ignored). */
   get speedNorm(): number {
-    return this.speed / (TUNING.speed.scurry * this.env.unit);
+    return Math.abs(this.speed) / (TUNING.speed.scurry * this.env.unit);
+  }
+
+  private dur(state: MouseState): number {
+    const [a, b] = TUNING.duration[state];
+    const m = this.env.mode;
+    const k = (m.durationMul[state] ?? 1) * (state === 'RESPAWN' ? m.respawnMul : 1);
+    return this.env.rng.range(a, b) * k;
   }
 
   place(x: number, y: number, heading: number) {
@@ -158,9 +175,10 @@ export class Mouse {
     if (state !== this.state) this.prevState = this.state;
     this.state = state;
     this.stateTime = 0;
-    this.stateDur = opts.dur ?? r.range(...TUNING.duration[state]);
+    this.stateDur = opts.dur ?? this.dur(state);
     this.visits[state]++;
     this.dest = null;
+    this.pendingMove = null;
     this.brake = TUNING.brake;
 
     switch (state) {
@@ -220,6 +238,8 @@ export class Mouse {
         this.cover = cover;
         this.hidden = false;
         this.hideTravel = 0;
+        this.hidePhase = 'travel';
+        this.peeks = 0;
         this.targetSpeed = TUNING.speed.hide * u * r.range(0.9, 1.1);
         this.turnRate = TUNING.turnRate.hide;
         this.stateDur = Infinity; // the hiding timer starts once inside
@@ -246,10 +266,10 @@ export class Mouse {
     const env = this.env;
     const weights = { ...TUNING.transitions[this.state] };
     for (const k of Object.keys(weights) as MouseState[]) {
+      weights[k] = (weights[k] ?? 0) * (env.mode.weightMul[k] ?? 1);
       if (k === this.state || k === this.prevState) weights[k] = (weights[k] ?? 0) * TUNING.repeatDamping;
     }
-    const L = env.bodyLen;
-    const nearWall = Math.min(this.x, this.y, env.width - this.x, env.height - this.y) < L * 1.4;
+    const nearWall = Math.min(this.x, this.y, env.width - this.x, env.height - this.y) < env.bodyLen * 0.5 + env.steer;
     if (nearWall) {
       if (weights.EDGE_RUN !== undefined) weights.EDGE_RUN *= 1.8;
       if (weights.TURN !== undefined) weights.TURN *= 1.5;
@@ -261,7 +281,8 @@ export class Mouse {
   private pickDestination(): Vec {
     const env = this.env;
     const r = env.rng;
-    const m = env.bodyLen * 1.2;
+    const m = Math.min(env.bodyLen * 0.5 + env.steer * 0.7, Math.min(env.width, env.height) / 2);
+    const reach = env.unit * env.mode.dartReach;
     let best: Vec = { x: env.width / 2, y: env.height / 2 };
     let bestScore = -Infinity;
     for (let i = 0; i < 6; i++) {
@@ -269,7 +290,7 @@ export class Mouse {
       const dist = Math.hypot(p.x - this.x, p.y - this.y);
       const ang = Math.abs(angleDiff(Math.atan2(p.y - this.y, p.x - this.x), this.heading));
       // Prefer medium-long darts that don't require a full reversal.
-      const score = Math.min(dist, env.unit * 0.6) - ang * env.unit * 0.12 + r.range(0, env.unit * 0.15);
+      const score = Math.min(dist, reach) - ang * env.unit * 0.12 + r.range(0, env.unit * 0.15);
       if (score > bestScore) {
         bestScore = score;
         best = p;
@@ -304,16 +325,17 @@ export class Mouse {
     if (!this.catchable || env.time < this.escapeCooldownUntil) return false;
     if (this.state === 'CAUGHT') return false;
     const d = Math.hypot(p.x - this.x, p.y - this.y);
-    if (d > TUNING.miss.nearRadius * env.bodyLen) return false;
+    if (d > env.bodyLen * 0.5 + TUNING.miss.nearRadius * env.steer) return false;
     this.escapeCooldownUntil = env.time + TUNING.miss.cooldown;
     const roll = env.rng.next();
-    if (roll < TUNING.miss.escapeChance) {
+    const escape = env.mode.missEscapeChance;
+    if (roll < escape) {
       this.leaveCover();
       this.enter('SCURRY', { away: p, dur: env.rng.range(...TUNING.miss.escapeDuration) });
       env.emit({ type: 'rustle', mouseId: this.id, x: this.x, intensity: 0.5 });
       return true;
     }
-    if (roll < TUNING.miss.escapeChance + TUNING.miss.freezeChance && this.state !== 'FREEZE') {
+    if (roll < escape + TUNING.miss.freezeChance && this.state !== 'FREEZE') {
       this.enter('FREEZE');
       return true;
     }
@@ -339,6 +361,7 @@ export class Mouse {
 
   private leaveCover() {
     this.hidden = false;
+    if (this.state === 'HIDE') this.hidePhase = 'travel';
   }
 
   // ───────────────────────── simulation step ─────────────────────────
@@ -361,14 +384,23 @@ export class Mouse {
         this.stepHide(dt);
         break;
       default:
-        if (this.stateTime >= this.stateDur || this.stateComplete()) this.enter(this.chooseNext());
+        if (this.stateTime >= this.stateDur || this.stateComplete()) this.advance();
     }
 
     if (this.state === 'WALK') {
       this.desiredHeading += this.wander(env.time, 1.6) * dt;
       this.targetSpeed = Math.max(0, this.targetSpeed * (1 + this.wander(env.time * 1.7 + 3, 0.6) * dt));
-    } else if (this.state === 'SCURRY' && this.dest) {
-      this.desiredHeading = Math.atan2(this.dest.y - this.y, this.dest.x - this.x) + this.wander(env.time * 2, 0.25);
+    } else if (this.state === 'SCURRY') {
+      if (this.dest) this.desiredHeading = Math.atan2(this.dest.y - this.y, this.dest.x - this.x) + this.wander(env.time * 2, 0.25);
+      // Fast mode: sudden jinks and speed bursts (dt-scaled probability → frame-rate independent).
+      const m = env.mode;
+      if (m.jinkRate > 0 && env.rng.chance(m.jinkRate * dt)) {
+        this.desiredHeading += (env.rng.chance(0.5) ? 1 : -1) * env.rng.range(0.5, 1.1);
+        if (this.dest) this.dest = this.pickDestination();
+      }
+      if (m.burst > 0 && env.rng.chance(1.2 * dt)) {
+        this.targetSpeed = TUNING.speed.scurry * env.unit * env.speedMul * env.rng.range(1 - m.burst * 0.4, 1 + m.burst);
+      }
     } else if (this.state === 'EDGE_RUN') {
       this.steerEdge();
     }
@@ -403,6 +435,37 @@ export class Mouse {
     this.maybeSqueak();
   }
 
+  /** Timer ran out: pick the next behaviour (sound mode may announce a move first). */
+  private advance() {
+    const env = this.env;
+    if (this.pendingMove) {
+      const next = this.pendingMove;
+      this.enter(next);
+      return;
+    }
+    const next = this.chooseNext();
+    const m = env.mode;
+    if (
+      m.soundLeadChance > 0 &&
+      (this.state === 'IDLE' || this.state === 'FREEZE') &&
+      MOVING.has(next) &&
+      env.rng.chance(m.soundLeadChance)
+    ) {
+      this.announce();
+      this.enter('IDLE', { dur: env.rng.range(...m.soundLead) });
+      this.pendingMove = next;
+      return;
+    }
+    this.enter(next);
+  }
+
+  /** A soft cue before moving: rustle, sometimes a short squeak. */
+  private announce() {
+    const env = this.env;
+    env.emit({ type: 'rustle', mouseId: this.id, x: this.x, intensity: 0.3 });
+    if (env.rng.chance(0.35)) env.emit({ type: 'squeak', mouseId: this.id, x: this.x });
+  }
+
   private stateComplete(): boolean {
     if (this.state === 'SCURRY' && this.dest) {
       return Math.hypot(this.dest.x - this.x, this.dest.y - this.y) < this.env.bodyLen * 0.6;
@@ -419,9 +482,9 @@ export class Mouse {
     }
     const d = Math.hypot(c.x - this.x, c.y - this.y);
     const L = env.bodyLen;
-    if (!this.hidden) {
-      // Still travelling, or emerging after the hide timer ran out.
-      if (this.stateDur === Infinity) {
+    const walk = TUNING.speed.walk * env.unit * env.speedMul;
+    switch (this.hidePhase) {
+      case 'travel': {
         this.hideTravel += dt;
         this.desiredHeading = Math.atan2(c.y - this.y, c.x - this.x);
         if (!this.underCover && d < c.r + L * 0.7) {
@@ -429,36 +492,81 @@ export class Mouse {
           env.emit({ type: 'rustle', mouseId: this.id, x: this.x, intensity: 0.6 });
         }
         // Ease off as it slides under the cloth.
-        if (d < c.r) this.targetSpeed = Math.max(TUNING.speed.walk * env.unit, (d / c.r) * TUNING.speed.hide * env.unit * env.speedMul);
-        if (d < c.r * 0.22) {
-          this.hidden = true;
-          this.speed = 0;
-          this.targetSpeed = 0;
-          this.angVel = 0;
-          this.stateTime = 0;
-          this.stateDur = env.rng.range(...TUNING.duration.HIDE);
-        } else if (this.hideTravel > TUNING.hideTravelTimeout) {
+        if (d < c.r) this.targetSpeed = Math.max(walk, (d / c.r) * TUNING.speed.hide * env.unit * env.speedMul);
+        if (d < c.r * 0.22) this.tuckIn(this.dur('HIDE'));
+        else if (this.hideTravel > TUNING.hideTravelTimeout) {
           this.cover = null;
           this.underCover = false;
           this.enter('TURN');
         }
+        return;
       }
-      return;
+      case 'inside': {
+        // Hidden: only the tail tip (and maybe whiskers) peek out from under the cover.
+        this.desiredHeading = this.heading;
+        if (this.stateTime < this.stateDur) return;
+        const m = env.mode;
+        // Sound mode: a rustle under the cloth, then a short wait before coming out.
+        if (!this.leadDone && m.soundLeadChance > 0 && env.rng.chance(m.soundLeadChance)) {
+          this.leadDone = true;
+          this.announce();
+          this.stateTime = 0;
+          this.stateDur = env.rng.range(...m.soundLead);
+          return;
+        }
+        const away = this.awayFromTouches();
+        this.heading = away ?? this.heading + Math.PI + env.rng.range(-1.2, 1.2);
+        this.desiredHeading = this.heading;
+        this.hidden = false;
+        if (this.peeks < 2 && env.rng.chance(m.peekChance)) {
+          // Peek: poke the head out, look around, back in.
+          this.peeks++;
+          this.hidePhase = 'peekOut';
+          this.targetSpeed = walk * 0.8;
+          this.stateTime = 0;
+          return;
+        }
+        env.emit({ type: 'rustle', mouseId: this.id, x: this.x, intensity: 0.45 });
+        this.enter(env.rng.weighted(TUNING.transitions.HIDE));
+        // Keep going until the body has cleared the cloth.
+        const clear = c.r + L * 0.9;
+        if (this.targetSpeed > 0) this.stateDur = Math.max(this.stateDur, clear / this.targetSpeed + 0.3);
+        return;
+      }
+      case 'peekOut':
+        this.desiredHeading = this.heading;
+        if (d >= Math.max(0, c.r - L * 0.12) || this.stateTime > 2.5) {
+          this.hidePhase = 'peekHold';
+          this.targetSpeed = 0;
+          this.stateTime = 0;
+          this.stateDur = env.rng.range(0.5, 1.4);
+          env.emit({ type: 'rustle', mouseId: this.id, x: this.x, intensity: 0.25 });
+        }
+        return;
+      case 'peekHold':
+        this.desiredHeading = this.heading;
+        if (this.stateTime >= this.stateDur) {
+          this.hidePhase = 'peekBack';
+          this.targetSpeed = -walk * 0.9; // back up under the cloth
+          this.stateTime = 0;
+        }
+        return;
+      case 'peekBack':
+        this.desiredHeading = this.heading;
+        if (d < c.r * 0.25 || this.stateTime > 2.5) this.tuckIn(env.rng.range(0.5, 1.5));
+        return;
     }
-    // Hidden: only the tail tip may peek out from under the cover.
-    this.desiredHeading = this.heading;
-    if (this.stateTime >= this.stateDur) {
-      this.hidden = false;
-      const away = this.awayFromTouches();
-      this.heading = away ?? this.heading + Math.PI + env.rng.range(-1.2, 1.2);
-      this.desiredHeading = this.heading;
-      env.emit({ type: 'rustle', mouseId: this.id, x: this.x, intensity: 0.45 });
-      this.enter(env.rng.weighted(TUNING.transitions.HIDE));
-      // Keep going until the body has cleared the cloth.
-      const clear = c.r + env.bodyLen * 0.9;
-      if (this.targetSpeed > 0) this.stateDur = Math.max(this.stateDur, clear / this.targetSpeed + 0.3);
-      this.dest = null;
-    }
+  }
+
+  private tuckIn(hold: number) {
+    this.hidden = true;
+    this.hidePhase = 'inside';
+    this.leadDone = false;
+    this.speed = 0;
+    this.targetSpeed = 0;
+    this.angVel = 0;
+    this.stateTime = 0;
+    this.stateDur = hold;
   }
 
   private awayFromTouches(): number | null {
@@ -472,7 +580,7 @@ export class Mouse {
   private avoidWalls(desired: number): number {
     const env = this.env;
     const L = env.bodyLen;
-    const zone = L * (TUNING.wallSoftZone + 0.5);
+    const zone = L * 0.5 + env.steer * (TUNING.wallSoftZone + 0.5);
     let vx = Math.cos(desired);
     let vy = Math.sin(desired);
     const push = (dist: number, nx: number, ny: number) => {
@@ -490,7 +598,7 @@ export class Mouse {
     }
     // Heading straight into a wall at close range: make a natural turn instead.
     const minD = Math.min(this.x, this.y, env.width - this.x, env.height - this.y);
-    if ((this.state === 'WALK' || this.state === 'SCURRY') && minD < L * 0.75) {
+    if ((this.state === 'WALK' || this.state === 'SCURRY') && minD < L * 0.5 + env.steer * 0.3) {
       const inward = Math.atan2(env.height / 2 - this.y, env.width / 2 - this.x);
       if (Math.abs(angleDiff(inward, this.heading)) > Math.PI * 0.6) {
         this.enter(env.rng.chance(0.55) ? 'EDGE_RUN' : 'TURN');
@@ -502,7 +610,7 @@ export class Mouse {
   private steerEdge() {
     const env = this.env;
     const L = env.bodyLen;
-    const off = L * (TUNING.edgeRunOffset + 0.25);
+    const off = L * 0.5 + env.steer * (TUNING.edgeRunOffset - 0.2);
     const W = env.width;
     const H = env.height;
     // Corner ahead? Switch to the next wall.
@@ -510,7 +618,7 @@ export class Mouse {
     const tx = t.x * this.edgeDir;
     const ty = t.y * this.edgeDir;
     const ahead = tx > 0 ? W - this.x : tx < 0 ? this.x : ty > 0 ? H - this.y : this.y;
-    if (ahead < off + L * 0.9) {
+    if (ahead < off + L * 0.5 + env.steer * 0.5) {
       const next = tx > 0 ? 2 : tx < 0 ? 0 : ty > 0 ? 3 : 1;
       // On the new wall, run away from the old one (left/top walls → +, right/bottom → −).
       const old = this.wall;
@@ -520,7 +628,7 @@ export class Mouse {
     const nt = this.wallTangent(this.wall);
     const dist = [this.x, this.y, W - this.x, H - this.y][this.wall];
     const inward = [{ x: 1, y: 0 }, { x: 0, y: 1 }, { x: -1, y: 0 }, { x: 0, y: -1 }][this.wall];
-    const corr = clamp((dist - off) / L, -1.5, 1.5) * -0.9;
+    const corr = clamp((dist - off) / env.steer, -1.5, 1.5) * -0.9;
     const vx = nt.x * this.edgeDir + inward.x * corr;
     const vy = nt.y * this.edgeDir + inward.y * corr;
     this.desiredHeading = Math.atan2(vy, vx);
@@ -530,7 +638,7 @@ export class Mouse {
   private updateCoverFlag() {
     const c = this.cover;
     if (!c || this.hidden) return;
-    if (this.state === 'HIDE' && this.stateDur === Infinity) return; // travelling in
+    if (this.state === 'HIDE') return; // travelling in, inside or peeking
     if (Math.hypot(c.x - this.x, c.y - this.y) > c.r + this.env.bodyLen * 0.75) {
       this.underCover = false;
       this.cover = null;
@@ -558,26 +666,14 @@ export class Mouse {
       touches.every((t) => Math.hypot(t.x - x, t.y - y) > L * 3) &&
       (!this.lastCaughtAt || Math.hypot(this.lastCaughtAt.x - x, this.lastCaughtAt.y - y) > L * 2.5);
 
-    const covers = env.covers.filter((c) => env.coverOccupants(c, this) < TUNING.cover.maxOccupants && farFromPaws(c.x, c.y));
-    if (covers.length && r.chance(0.6)) {
-      const c = r.pick(covers);
-      this.place(c.x, c.y, r.range(0, TAU));
-      this.alpha = 1;
-      // Reappear already tucked under a cover, then emerge shortly.
-      this.prevState = this.state;
-      this.state = 'HIDE';
-      this.visits.HIDE++;
-      this.cover = c;
-      this.hidden = true;
-      this.underCover = true;
-      this.speed = 0;
-      this.targetSpeed = 0;
-      this.stateTime = 0;
-      this.stateDur = r.range(0.4, 1.2);
+    let covers = env.covers.filter((c) => env.coverOccupants(c, this) < TUNING.cover.maxOccupants && farFromPaws(c.x, c.y));
+    if (!covers.length && env.mode.startHidden) covers = env.covers.filter((c) => env.coverOccupants(c, this) < TUNING.cover.maxOccupants);
+    if (covers.length && (env.mode.startHidden || r.chance(0.6))) {
+      this.spawnUnder(r.pick(covers), r.range(0.4, 1.2));
       return;
     }
     // Enter from near an edge, heading inward.
-    const m = L * 0.9;
+    const m = Math.min(L * 0.9, Math.min(env.width, env.height) / 2);
     let x = 0;
     let y = 0;
     for (let i = 0; i < 10; i++) {
@@ -592,6 +688,20 @@ export class Mouse {
     this.enter(r.chance(0.5) ? 'WALK' : 'IDLE');
   }
 
+  /** Appear already tucked under a cover, then come out after `hold` seconds. */
+  spawnUnder(c: Cover, hold: number) {
+    this.place(c.x, c.y, this.env.rng.range(0, TAU));
+    this.alpha = 1;
+    this.prevState = this.state;
+    this.state = 'HIDE';
+    this.visits.HIDE++;
+    this.pendingMove = null;
+    this.cover = c;
+    this.underCover = true;
+    this.peeks = 0;
+    this.tuckIn(hold);
+  }
+
   private animate(dt: number) {
     const env = this.env;
     const r = env.rng;
@@ -604,10 +714,10 @@ export class Mouse {
 
     // Gait + footfall sounds
     const sn = this.speedNorm;
-    if (this.speed > 0.5) {
+    if (Math.abs(this.speed) > 0.5) {
       const stride = L * (0.55 + 0.6 * Math.min(1, sn));
       const before = this.gait;
-      this.gait += (this.speed * dt) / stride;
+      this.gait += (Math.abs(this.speed) * dt) / stride;
       if (Math.floor(before * 2) !== Math.floor(this.gait * 2) && !this.hidden) {
         const intensity = Math.min(1, sn);
         if (intensity > 0.12) env.emit({ type: 'step', mouseId: this.id, x: this.x, intensity });
@@ -615,7 +725,7 @@ export class Mouse {
     }
 
     // Head: looks around when still, leans into turns when moving.
-    const still = this.state === 'IDLE' || (this.state === 'HIDE' && this.hidden);
+    const still = this.state === 'IDLE' || (this.state === 'HIDE' && (this.hidden || this.hidePhase === 'peekHold'));
     if (still) {
       if (env.time >= this.nextLook) {
         this.headYawTarget = r.range(-0.55, 0.55);
@@ -651,7 +761,7 @@ export class Mouse {
     const cy = Math.sin(this.heading);
     t[0].x = this.x - cx * L * 0.5;
     t[0].y = this.y - cy * L * 0.5;
-    const relax = 1 - Math.exp(-dt * (this.speed > 1 ? 2.5 : 1.2));
+    const relax = 1 - Math.exp(-dt * (Math.abs(this.speed) > 1 ? 2.5 : 1.2));
     for (let i = 1; i < t.length; i++) {
       // Each segment drifts toward continuing the previous one (gentle stiffness)…
       let dx: number;
@@ -685,9 +795,9 @@ export class Mouse {
   private maybeSqueak() {
     const env = this.env;
     if (env.time < this.nextSqueakAt) return;
-    this.nextSqueakAt = env.time + env.rng.range(...TUNING.sound.squeakGap);
-    const calm = this.state === 'IDLE' || this.state === 'WALK' || (this.state === 'HIDE' && this.hidden);
-    if (calm && env.rng.chance(TUNING.sound.squeakChance)) {
+    this.nextSqueakAt = env.time + env.rng.range(...TUNING.sound.squeakGap) * env.mode.squeakGapMul;
+    const calm = this.state === 'IDLE' || this.state === 'WALK' || (this.state === 'HIDE' && (this.hidden || this.hidePhase === 'peekHold'));
+    if (calm && env.rng.chance(env.mode.squeakChance)) {
       env.emit({ type: 'squeak', mouseId: this.id, x: this.x });
     }
   }

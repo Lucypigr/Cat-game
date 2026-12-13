@@ -1,7 +1,7 @@
 import { World, type WorldOptions } from '../../src/world';
 
 export function makeWorld(o: Partial<WorldOptions> = {}) {
-  return new World({ seed: 42, width: 800, height: 600, size: 'medium', speed: 'natural', count: 1, ...o });
+  return new World({ seed: 42, width: 800, height: 600, sizePct: 10, speed: 'natural', count: 1, ...o });
 }
 
 /** Run n seconds of simulation in fixed steps, calling fn after each step. */

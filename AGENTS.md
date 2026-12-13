@@ -14,6 +14,7 @@ npm run typecheck
 npm test             # unit tests (fast, deterministic, seeded)
 npm run test:e2e     # builds with BASE_PATH=/Cat-game/ and runs Chromium tests
 node scripts/record-demo.mjs <url> <outDir>   # screenshots + ~20 s demo video
+node scripts/screenshots.mjs <url> <outDir>   # six-viewport, size and colour screenshots
 ```
 
 ## Layout
@@ -21,7 +22,10 @@ node scripts/record-demo.mjs <url> <outDir>   # screenshots + ~20 s demo video
 - `src/mouse/mouse.ts` — prey state machine + motion (fixed-step, seeded). `src/world.ts` — covers, capture, events.
 - `src/render/` — procedural top-down mouse (`drawMouse.ts`), scene/background (`scene.ts`), palettes.
 - `src/audio.ts` — event-driven sound (real squeaks + synthesised patter/rustle).
-- `src/game.ts` — session lifecycle (play/pause/end), input, resize, visibility. `src/ui.ts` — owner menu.
+- `src/game.ts` — session lifecycle (play/trial, pause, end), input, resize/rotation, visibility, trial stats.
+- `src/ui.ts` — owner menu (一般遊玩 / 貓咪反應測試 tabs), `src/preview.ts` — live prey preview, `src/settings.ts` (v2 + v1 migration), `src/trials.ts` — local test records.
+- Prey size is `sizePct` = body length (tail excluded) as % of the short side; everything that scales with the mouse derives from `World.bodyLen` / `World.steer`. Behaviour modes are parameter sets (`MODES` in config).
+- `vite.config.ts` injects a same-origin Content-Security-Policy into the production build (not in dev).
 
 ## Rules
 - Cat-first: no scores/leaderboards/ads/fighting/levelling; owner UI stays minimal and in 繁體中文.
@@ -30,4 +34,7 @@ node scripts/record-demo.mjs <url> <outDir>   # screenshots + ~20 s demo video
 - Simulation must stay deterministic for a seed and independent of frame rate (fixed step in `World.update`).
 - Session listeners go through `listen()` with the session AbortSignal (leak test depends on it).
 - Keep research facts and untested game parameters separate in `RESEARCH.md`; credit every asset in `ASSET_CREDITS.md`.
-- Test-only hooks exist only with `?test` (`seed`, `duration` in seconds).
+- Test-only hooks exist only with `?test` (`seed`, `duration` in seconds; sound event log `game.eventLog`).
+- No third-party requests: keep the CSP strict; never add ads, analytics, trackers, CDNs or remote fonts.
+- Cat reaction test: never present taps as proof of liking, never treat zero taps as "did not notice"; the owner's rating is the result.
+- New size/mode/colour numbers are playtest values: say so in `RESEARCH.md` §B, never call them research-proven.

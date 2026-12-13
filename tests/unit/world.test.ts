@@ -9,9 +9,10 @@ describe('bounds', () => {
     const r = new Rng(1);
     let outside = 0;
     for (let seed = 1; seed <= 12; seed++) {
-      const size = (['small', 'medium', 'large'] as const)[seed % 3];
+      const sizePct = [6, 10, 15, 20, 28, 35][seed % 6];
       const speed = (['slow', 'natural', 'fast'] as const)[seed % 3];
-      const w = makeWorld({ seed, size, speed, count: 3, width: 390, height: 844 });
+      const mode = (['natural', 'attention', 'fast', 'hiding', 'sound'] as const)[seed % 5];
+      const w = makeWorld({ seed, sizePct, speed, mode, count: 3, width: 390, height: 844 });
       for (let k = 0; k < 6; k++) {
         run(w, 15, () => {
           for (const m of w.mice) {
@@ -32,7 +33,7 @@ describe('bounds', () => {
   });
 
   it('keeps the whole body on screen, not just the centre', () => {
-    const w = makeWorld({ seed: 8, size: 'large', count: 3 });
+    const w = makeWorld({ seed: 8, sizePct: 28, count: 3 });
     const m0 = w.bodyLen * 0.45 - 0.01;
     let bad = 0;
     run(w, 120, () => {
@@ -45,13 +46,37 @@ describe('bounds', () => {
 });
 
 describe('settings take effect', () => {
-  it('size: body length is 8 / 10 / 12 % of the short side', () => {
-    for (const [size, f] of [['small', 0.08], ['medium', 0.1], ['large', 0.12]] as const) {
-      const w = makeWorld({ size, width: 1024, height: 768 });
-      expect(w.bodyLen).toBeCloseTo(768 * f, 5);
+  it('size: body length is the preset % of the short side (6 / 10 / 15 / 20 / 28), also after rotation', () => {
+    expect(TUNING.sizePresets.map((p) => p.pct)).toEqual([6, 10, 15, 20, 28]);
+    expect(TUNING.defaultSizePct).toBe(20);
+    for (const { pct } of TUNING.sizePresets) {
+      const w = makeWorld({ sizePct: pct, width: 1024, height: 768 });
+      expect(w.bodyLen).toBeCloseTo(768 * pct / 100, 5);
       w.resize(768, 1024);
-      expect(w.bodyLen).toBeCloseTo(768 * f, 5);
+      expect(w.bodyLen).toBeCloseTo(768 * pct / 100, 5);
     }
+  });
+
+  it('custom size is clamped to 5–35 %', () => {
+    expect(makeWorld({ sizePct: 1, width: 1000, height: 500 }).bodyLen).toBeCloseTo(25, 5);
+    expect(makeWorld({ sizePct: 80, width: 1000, height: 500 }).bodyLen).toBeCloseTo(175, 5);
+  });
+
+  it('hit area, covers and steering scale with the prey size', () => {
+    const small = makeWorld({ sizePct: 10, width: 1000, height: 800 });
+    const big = makeWorld({ sizePct: 28, width: 1000, height: 800 });
+    const reach = (w: World) => {
+      const m = w.mice[0];
+      m.place(500, 400, 0);
+      m.enter('IDLE', { dur: 5 });
+      m.alpha = 1;
+      let r = 0;
+      while (w.hitTest(m, { x: 500, y: 400 + r + 1 })) r++;
+      return r;
+    };
+    expect(reach(big) / reach(small)).toBeGreaterThan(2.2);
+    expect(big.covers[0].r).toBeGreaterThan(small.covers[0].r);
+    expect(big.steer).toBeGreaterThan(small.steer);
   });
 
   it('speed: slow < natural < fast in the ratio of the multipliers', () => {
@@ -180,7 +205,7 @@ describe('capture', () => {
 
 describe('sound events', () => {
   it('emits squeaks with random gaps, steps while moving, rustles near cover; global squeak gap respected', () => {
-    const w = new World({ seed: 17, width: 900, height: 700, size: 'medium', speed: 'natural', count: 3 });
+    const w = new World({ seed: 17, width: 900, height: 700, sizePct: 10, speed: 'natural', count: 3 });
     const squeaks: number[] = [];
     const kinds = new Set<string>();
     run(w, 120, (t) => {

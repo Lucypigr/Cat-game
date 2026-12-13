@@ -15,7 +15,7 @@ const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gestur
 
 async function page(ctxOpts, settings) {
   const ctx = await browser.newContext({ viewport: { width: W, height: H }, ...ctxOpts });
-  await ctx.addInitScript((s) => localStorage.setItem('catHunt.settings.v1', JSON.stringify(s)), settings);
+  await ctx.addInitScript((s) => localStorage.setItem('catHunt.settings.v2', JSON.stringify(s)), settings);
   // Headless fullscreen would resize the recorded viewport; the game falls back to full-window.
   await ctx.addInitScript(() => (Element.prototype.requestFullscreen = () => Promise.reject(new Error('disabled for recording'))));
   const p = await ctx.newPage();
@@ -51,7 +51,7 @@ async function tapMouse(p, i, lead = 0) {
 
 // ── 1. Video ──
 {
-  const { ctx, p } = await page({ recordVideo: { dir: out, size: { width: W, height: H } } }, { count: 2, size: 'large', theme: 'light', durationMin: 1 });
+  const { ctx, p } = await page({ recordVideo: { dir: out, size: { width: W, height: H } } }, { count: 2, sizePct: 20, theme: 'light', durationMin: 1 });
   await p.goto(`${base}?test&seed=2024`);
   await p.waitForTimeout(1200);
   await p.click('#start');
@@ -78,7 +78,7 @@ async function tapMouse(p, i, lead = 0) {
 
 // ── 2. Screenshots ──
 {
-  const { ctx, p } = await page({ deviceScaleFactor: 2 }, { count: 3, theme: 'dark', size: 'medium' });
+  const { ctx, p } = await page({ deviceScaleFactor: 2 }, { count: 3, theme: 'dark', sizePct: 15 });
   await p.goto(`${base}?test&seed=7`);
   await p.click('#start');
   await p.waitForTimeout(3000);
@@ -86,7 +86,7 @@ async function tapMouse(p, i, lead = 0) {
   await ctx.close();
 }
 {
-  const { ctx, p } = await page({ deviceScaleFactor: 2 }, { count: 1, theme: 'light', size: 'large' });
+  const { ctx, p } = await page({ deviceScaleFactor: 2 }, { count: 1, theme: 'light', sizePct: 20 });
   await p.goto(`${base}?test&seed=31`);
   await p.screenshot({ path: join(out, 'menu.png') });
   await p.click('#start');
@@ -94,7 +94,7 @@ async function tapMouse(p, i, lead = 0) {
   await p.screenshot({ path: join(out, 'play-light.png') });
   const s = await st(p);
   const m = s.mice[0];
-  await p.screenshot({ path: join(out, 'mouse-closeup.png'), clip: { x: Math.max(0, m.x + s.area.x - 110), y: Math.max(0, m.y + s.area.y - 110), width: 220, height: 220 } });
+  await p.screenshot({ path: join(out, 'mouse-closeup.png'), clip: { x: Math.max(0, m.x + s.area.x - 160), y: Math.max(0, m.y + s.area.y - 160), width: 320, height: 320 } });
   await p.keyboard.press('Escape');
   await p.screenshot({ path: join(out, 'paused.png') });
   await p.click('#quit');

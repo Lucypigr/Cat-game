@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { holdStill, open, snap, watchErrors } from './util';
+import { holdStill, open, pick, snap, watchErrors } from './util';
 
 test.describe('Cat Hunt', () => {
   test('loads under the Pages sub-path with no 404s or console errors, audio decodes', async ({ page }) => {
@@ -29,18 +29,25 @@ test.describe('Cat Hunt', () => {
 
   test('settings survive a reload', async ({ page }) => {
     await open(page);
-    await page.click('text=10 分');
-    await page.click('text=快速');
-    await page.click('label:has-text("大") >> nth=0');
-    await page.click('text=3 隻');
-    await page.click('text=深色');
+    await pick(page, 'durationMin', 10);
+    await pick(page, 'speed', 'fast');
+    await pick(page, 'sizePreset', 28);
+    await pick(page, 'count', 3);
+    await pick(page, 'theme', 'dark');
+    await pick(page, 'contrast', 'high');
+    await pick(page, 'mouseColor', 'brown');
+    await pick(page, 'mode', 'hiding');
     await page.locator('#volume').fill('60');
     await page.locator('#volume').dispatchEvent('input');
     await page.click('label.switch');
     await page.reload();
     await expect(page.locator('input[name=durationMin][value="10"]')).toBeChecked();
     await expect(page.locator('input[name=speed][value=fast]')).toBeChecked();
-    await expect(page.locator('input[name=size][value=large]')).toBeChecked();
+    await expect(page.locator('input[name=sizePreset][value="28"]')).toBeChecked();
+    await expect(page.locator('#sizePct')).toHaveValue('28');
+    await expect(page.locator('input[name=contrast][value=high]')).toBeChecked();
+    await expect(page.locator('input[name=mouseColor][value=brown]')).toBeChecked();
+    await expect(page.locator('input[name=mode][value=hiding]')).toBeChecked();
     await expect(page.locator('input[name=count][value="3"]')).toBeChecked();
     await expect(page.locator('input[name=theme][value=dark]')).toBeChecked();
     await expect(page.locator('#sound')).not.toBeChecked();
@@ -51,7 +58,8 @@ test.describe('Cat Hunt', () => {
     const s = await snap(page);
     expect(s.mice).toHaveLength(3);
     const L = await page.evaluate(() => (window as any).__catHunt.game.world.bodyLen);
-    expect(L).toBeCloseTo(Math.min(s.area.w, s.area.h) * 0.12, 3);
+    expect(L).toBeCloseTo(Math.min(s.area.w, s.area.h) * 0.28, 3);
+    expect(await page.evaluate(() => (window as any).__catHunt.game.world.mode.label)).toBe('躲藏');
   });
 
   test('a real tap catches the mouse, it rolls over and respawns', async ({ page }) => {
@@ -171,7 +179,7 @@ test.describe('Cat Hunt', () => {
   });
 
   test('sound events are played with a capped number of voices', async ({ page }) => {
-    await open(page, 'test&seed=8', { count: 3, speed: 'fast', sound: true, volume: 0.3 });
+    await open(page, 'test&seed=8', { count: 3, speed: 'fast', sound: true, volume: 0.3, mode: 'sound' });
     await page.click('#start');
     let maxVoices = 0;
     for (let i = 0; i < 25; i++) {
