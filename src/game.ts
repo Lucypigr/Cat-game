@@ -236,7 +236,9 @@ export class Game {
     listen(c, 'pointercancel', up, s);
     listen(c, 'lostpointercapture', up, s);
     // Block scrolling, pinch-zoom, double-tap zoom, long-press menus inside the play area.
-    const block = (e: Event) => e.preventDefault();
+    const block = (e: Event) => {
+      if (e.cancelable) e.preventDefault();
+    };
     listen(c, 'touchstart', block, s, { passive: false });
     listen(c, 'touchmove', block, s, { passive: false });
     listen(c, 'contextmenu', block, s);
